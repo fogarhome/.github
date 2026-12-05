@@ -1,0 +1,188 @@
+# Shared release for fogarhome repos. Caller (in each repo, .github/workflows/release.yml):
+#
+#   name: release
+#   on:
+#     push:
+#       branches: [main]
+#   permissions: {}
+#   jobs:
+#     release:
+#       uses: fogarhome/.github/.github/workflows/release.yml@main
+#       permissions: { contents: write, issues: write, pull-requests: write, id-token: write, attestations: write }
+#       with:
+#         build: npm ci && npm run build && npm pack --pack-destination dist   # leave the files in dist/
+#         version-cmd: npm version --no-git-tag-version "$VERSION"
+#         commit-assets: CHANGELOG.md package.json package-lock.json
+#
+# Three jobs, so the release bot key is never present while dependencies are installed or code is built:
+#   version  semantic-release --dry-run with the default token: is there a release, and which version?
+#   build    no secrets: stamp the version, build into dist/, SHA256SUMS, build provenance attestation.
+#   release  `release` environment (bot key, main only): stamp the version, commit CHANGELOG and the
+#            version files, tag, GitHub Release with dist/*. No build, no project dependencies.
+# The repo must not have its own semantic-release config: it is generated here.
+# Verify a release file: `sha256sum -c SHA256SUMS` and `gh attestation verify <file> -R fogarhome/<repo>`.
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      build:
+        description: Shell command that builds the release files into dist/. $VERSION is set. Empty = no files.
+        type: string
+        default: ""
+      version-cmd:
+        description: Shell command that writes $VERSION into the repo's version files. Must not install dependencies (it also runs with the bot key).
+        type: string
+        default: ""
+      commit-assets:
+        description: Space-separated files committed back with the release.
+        type: string
+        default: CHANGELOG.md
+      dist-dir:
+        description: Folder where `build` leaves the release files. Use another one when the compiler already writes to dist/ (e.g. tsc).
+        type: string
+        default: dist
+      node-version:
+        type: string
+        default: lts/*
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  SEMANTIC_RELEASE: >-
+    semantic-release@26.0.1
+    @semantic-release/changelog@7.0.0
+    @semantic-release/exec@7.1.0
+    @semantic-release/git@11.0.1
+    @semantic-release/github@12.0.11
+    conventional-changelog-conventionalcommits@10.4.1
+  # semantic-release config. Plugins that need the bot key (git, github) are added only in the release job.
+  # verifyReleaseCmd records the version (version job) and checks it did not change since the build (release job).
+  RELEASE_CONFIG: |
+    {
+      "branches": ["main"],
+      "plugins": [
+        ["@semantic-release/commit-analyzer", {"preset": "conventionalcommits"}],
+        ["@semantic-release/release-notes-generator", {"preset": "conventionalcommits"}],
+        ["@semantic-release/exec", {
+          "verifyReleaseCmd": "echo ${nextRelease.version} > \"$RUNNER_TEMP/next-version\" && { [ -z \"$EXPECTED_VERSION\" ] || [ \"$EXPECTED_VERSION\" = ${nextRelease.version} ]; }",
+          "prepareCmd": "VERSION=${nextRelease.version} bash -c \"$FOGAR_VERSION_CMD\""
+        }]
+      ]
+    }
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # semantic-release checks push access even in --dry-run; the main ruleset still blocks this token
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - run: npm install -g $SEMANTIC_RELEASE
+      - name: Next version (dry run)
+        id: next
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$RELEASE_CONFIG" > "$RUNNER_TEMP/release.json"
+          semantic-release --dry-run --extends "$RUNNER_TEMP/release.json"
+          echo "version=$(cat "$RUNNER_TEMP/next-version" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      FOGAR_BUILD: ${{ inputs.build }}
+      FOGAR_VERSION_CMD: ${{ inputs.version-cmd }}
+      DIST: ${{ inputs.dist-dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Stamp version and build into dist/
+        run: |
+          bash -ec "$FOGAR_VERSION_CMD"
+          bash -ec "$FOGAR_BUILD"
+      - name: SHA256SUMS
+        id: sums
+        run: |
+          if [ -d "$DIST" ] && [ -n "$(ls -A "$DIST")" ]; then
+            (cd "$DIST" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+            echo "files=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.sums.outputs.files == 'true'
+        with:
+          subject-path: ${{ inputs.dist-dir }}/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.sums.outputs.files == 'true'
+        with:
+          name: dist
+          path: ${{ inputs.dist-dir }}/
+          retention-days: 7
+
+  release:
+    needs: [version, build]
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    env:
+      EXPECTED_VERSION: ${{ needs.version.outputs.version }}
+      FOGAR_VERSION_CMD: ${{ inputs.version-cmd }}
+      FOGAR_COMMIT_ASSETS: ${{ inputs.commit-assets }}
+      DIST: ${{ inputs.dist-dir }}
+    steps:
+      - name: Release bot token
+        id: app
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.build != ''
+        with:
+          name: dist
+          path: ${{ inputs.dist-dir }}/
+      - run: npm install -g $SEMANTIC_RELEASE
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          printf '%s' "$RELEASE_CONFIG" | jq --arg assets "$FOGAR_COMMIT_ASSETS" --arg dist "$DIST" '.plugins += [
+            ["@semantic-release/changelog", {"changelogFile": "CHANGELOG.md"}],
+            ["@semantic-release/git", {"assets": ($assets | split(" ") | map(select(. != ""))),
+              "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"}],
+            ["@semantic-release/github", {"assets": [{"path": ($dist + "/*")}]}]
+          ]
+          # changelog must run before exec/git in prepare: order is the array order.
+          | .plugins |= (.[0:2] + [.[3]] + [.[2]] + .[4:])' > "$RUNNER_TEMP/release.json"
+          semantic-release --extends "$RUNNER_TEMP/release.json"
