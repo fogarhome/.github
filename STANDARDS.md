@@ -16,11 +16,11 @@ scripts/fogar-repos.sh apply <repo>     # bring a repo to the standard (idempote
 New repo: add one line to `org/repos.json`, then run `apply` for it.
 
 ### What every repo gets
-- **Pull request required** to change `main`; no force-push, no deletion.
+- **Pull request required** to change `main`; no force-push, no deletion; review threads must be resolved.
 - **Only org owners and the release bot (semantic-release) can update `main`** ("Restrict updates"). Owners merge through the bypass, which also skips the checks: look at the checks before merging.
-- **One required check, `test`:** an aggregate job in the CI that only passes when every other job passes. Every code repo must have a useful CI that runs its tests on each PR.
+- **One required check, `test`:** an aggregate job in the CI that only passes when every other job passes, and the branch must be up to date with `main` (strict). Every code repo must have a useful CI that runs its tests on each PR. Repos marked `ci: pending` in `org/repos.json` have no required check until they get that job (so their PRs are not blocked forever); `check` reports them.
 - **Secret scanning, push protection and Dependabot security updates** enabled.
-- A **`release` environment** limited to `main`, holding `APP_ID` and `APP_PRIVATE_KEY` of the release bot. Never store that key as a repo secret.
+- A **`release` environment** limited to `main`. An org owner adds `APP_ID` and `APP_PRIVATE_KEY` of the release bot there (the script only warns if they are missing). Never store that key as a repo secret: `check` reports it.
 - Files that go in through a PR (`apply` only reports them): `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/workflows/release.yml`.
 
 ### Why
@@ -241,7 +241,7 @@ updates:
 
 ## CI/CD Testing
 
-Every repo must have `.github/workflows/test.yml` that runs on every push and PR.
+Every code repo must have a CI workflow (usually `.github/workflows/test.yml`) that runs on every push and PR and ends in an aggregate job named `test`, the only required check.
 
 ### Python template
 
