@@ -4,15 +4,24 @@ This document defines the standards, workflows, and CI/CD setup for all reposito
 
 ---
 
-## Branch Protection (GitHub Settings →Branches → Branch protection rules)
+## Branch Protection (as code)
 
-Every repo must have these rules on `main`:
+The Free plan has no org-wide rulesets, so `main` is protected repo by repo with `scripts/fogar-repos.sh`. The wanted state lives in `org/ruleset-main.json` and `org/repos.json`; never change it by hand in the GitHub UI.
 
-### Required settings
-- ✅ **Require pull request reviews before merging** — 1 approval minimum
-- ✅ **Dismiss stale reviews** when new commits are pushed
-- ✅ **Require status checks to pass before merging** — `Tests` must be green
-- ✅ **Do not allow bypassing the above rules** (even for admins)
+```
+scripts/fogar-repos.sh check            # read-only: what drifts from the standard (exit 1 if anything)
+scripts/fogar-repos.sh apply <repo>     # bring a repo to the standard (idempotent)
+```
+
+New repo: add one line to `org/repos.json`, then run `apply` for it.
+
+### What every repo gets
+- **Pull request required** to change `main`; no force-push, no deletion.
+- **Only org owners and the release bot (semantic-release) can update `main`** ("Restrict updates"). Owners merge through the bypass, which also skips the checks: look at the checks before merging.
+- **One required check, `test`:** an aggregate job in the CI that only passes when every other job passes. Every code repo must have a useful CI that runs its tests on each PR.
+- **Secret scanning, push protection and Dependabot security updates** enabled.
+- A **`release` environment** limited to `main`, holding `APP_ID` and `APP_PRIVATE_KEY` of the release bot. Never store that key as a repo secret.
+- Files that go in through a PR (`apply` only reports them): `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/workflows/release.yml`.
 
 ### Why
 Without these, anyone (including bots) can push directly to `main`. That breaks semantic-release, pollutes the git history, and makes it impossible to track what changed in each release.

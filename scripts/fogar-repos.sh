@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Standard settings for the fogarhome repos. The Free plan has no org-wide rulesets, so they are applied repo by repo.
+#
+#   scripts/fogar-repos.sh check [repo...]   read-only: lists what drifts from the standard; exits 1 if anything does
+#   scripts/fogar-repos.sh apply [repo...]   applies the main ruleset, code security, the release environment and team access; idempotent
+#
+# Needs `jq` and `gh` authenticated with admin rights on fogarhome. With no repos, it runs on every repo in org/repos.json.
+# Files that live in each repo (CODEOWNERS, dependabot.yml, release.yml, the `test` job) are only checked:
+# they go in through a PR, never through this script.
+set -euo pipefail
+
+ORG=fogarhome
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CONF="$ROOT/org/repos.json"
+RULESET="$ROOT/org/ruleset-main.json"
+
+mode=${1:-}
+[[ $mode == check || $mode == apply ]] || { sed -n '4,5p' "$0"; exit 2; }
+shift
+if (($#)); then repos=("$@"); else mapfile -t repos < <(jq -r '.repos | keys[]' "$CONF"); fi
+team=$(jq -r '.team' "$CONF")
+
+drift=0
+say() { printf '  %s\n' "$*"; }
+bad() { printf '  ✗ %s\n' "$*"; drift=1; }
+
+# Wanted ruleset for a repo: the template, plus the required `test` check once the repo has that job.
+desired_ruleset() {
+  if [[ $1 == test ]]; then
+    jq '.rules += [{type: "required_status_checks", parameters: {
+          strict_required_status_checks_policy: true, do_not_enforce_on_create: false,
+          required_status_checks: [{context: "test"}]}}]' "$RULESET"
+  else
+    cat "$RULESET"
+  fi
+}
+
+# Compares only what the template sets: GitHub adds default fields we don't manage.
+# Rules and bypass actors are sorted so that order is not drift.
+same_ruleset() {
+  jq -n --argjson want "$1" --argjson have "$2" '
+    def norm: {
+      name: (.name | ascii_downcase), target, enforcement,
+      include: (.conditions.ref_name.include | sort),
+      # GitHub returns actor_id null for OrganizationAdmin even though it is created with 1.
+      bypass: ([.bypass_actors[] | {actor_id: (if .actor_type == "OrganizationAdmin" then null else .actor_id end),
+                                    actor_type, bypass_mode}] | sort_by(.actor_type)),
+      rules: ([.rules[] | {type, parameters}] | sort_by(.type))
+    };
+    ($want | norm) as $w | ($have | norm) as $h
+    | $w.name == $h.name and $w.target == $h.target and $w.enforcement == $h.enforcement
+      and $w.include == $h.include and $w.bypass == $h.bypass
+      and ($w.rules | map(.type)) == ($h.rules | map(.type))
+      and ([$w.rules, $h.rules] | transpose | all(.[0].parameters as $p | .[1].parameters as $q
+            | ($p == null) or ($p | to_entries | all(. as $e | $q[$e.key] == $e.value))))
+  ' | grep -qx true
+}
+
+has_file() { gh api "repos/$ORG/$1/contents/$2" --silent 2>/dev/null; }
+
+for repo in "${repos[@]}"; do
+  echo "== $repo"
+  cfg=$(jq -c --arg r "$repo" '.repos[$r] // empty' "$CONF")
+  [[ -n $cfg ]] || { bad "not in org/repos.json"; continue; }
+  ci=$(jq -r '.ci' <<<"$cfg"); release=$(jq -r '.release' <<<"$cfg")
+  perm=$(jq -r '.team' <<<"$cfg"); team_only=$(jq -r '.team_only // false' <<<"$cfg")
+
+  # Team: exact permission on every listed repo.
+  if gh api "orgs/$ORG/teams/$team" --silent 2>/dev/null; then
+    have=$(gh api "orgs/$ORG/teams/$team/repos/$ORG/$repo" -H 'Accept: application/vnd.github.v3.repository+json' \
+             --jq '.role_name // empty' 2>/dev/null) || have=""
+    want=$([[ $perm == push ]] && echo write || echo read)
+    if [[ $have != "$want" ]]; then
+      if [[ $mode == check ]]; then bad "team $team: has '${have:-none}', should have '$want'"
+      elif gh api -X PUT "orgs/$ORG/teams/$team/repos/$ORG/$repo" -f permission="$perm" --silent; then say "team $team: $want"
+      else bad "team $team: could not set '$want'"; fi
+    fi
+  else
+    say "· team '$team' does not exist yet (created once, by hand)"
+  fi
+  [[ $team_only == true ]] && continue
+
+  # Code security (free on public repos).
+  sec=$(gh api "repos/$ORG/$repo" --jq '[.security_and_analysis.secret_scanning.status,
+          .security_and_analysis.secret_scanning_push_protection.status,
+          .security_and_analysis.dependabot_security_updates.status] | join(" ")')
+  if [[ $sec != "enabled enabled enabled" ]]; then
+    if [[ $mode == check ]]; then bad "security (secret scanning, push protection, Dependabot updates): $sec"
+    elif gh api -X PUT "repos/$ORG/$repo/vulnerability-alerts" --silent &&
+         gh api -X PATCH "repos/$ORG/$repo" --silent --input - <<<'{"security_and_analysis": {
+           "secret_scanning": {"status": "enabled"},
+           "secret_scanning_push_protection": {"status": "enabled"},
+           "dependabot_security_updates": {"status": "enabled"}}}'; then
+      say "security: secret scanning, push protection and Dependabot enabled"
+    else bad "security: could not enable"; fi
+  fi
+
+  # Main ruleset: a single one named "main", managed here. Names are case-insensitive on GitHub,
+  # so an older "Main" ruleset is adopted and brought to the standard.
+  want_rs=$(desired_ruleset "$ci")
+  rs_id=$(gh api "repos/$ORG/$repo/rulesets" --jq '.[] | select(.name | ascii_downcase == "main") | .id' 2>/dev/null) || rs_id=""
+  if [[ -z $rs_id ]]; then
+    if [[ $mode == check ]]; then bad "main ruleset: missing"
+    elif gh api -X POST "repos/$ORG/$repo/rulesets" --input - --silent <<<"$want_rs"; then say "main ruleset: created"
+    else bad "main ruleset: could not create"; fi
+  elif ! same_ruleset "$want_rs" "$(gh api "repos/$ORG/$repo/rulesets/$rs_id")"; then
+    if [[ $mode == check ]]; then bad "main ruleset: differs from the template"
+    elif gh api -X PUT "repos/$ORG/$repo/rulesets/$rs_id" --input - --silent <<<"$want_rs"; then say "main ruleset: updated"
+    else bad "main ruleset: could not update"; fi
+  fi
+  others=$(gh api "repos/$ORG/$repo/rulesets" --jq '[.[] | select(.name | ascii_downcase != "main") | .name] | join(", ")' 2>/dev/null) || others=""
+  [[ -z $others ]] || bad "other rulesets in the repo (review and remove by hand): $others"
+
+  # Release environment: the release bot key can only be used from main.
+  if [[ $release == true ]]; then
+    # On failure gh prints the error body to stdout: discard it and use the default.
+    env_ok=$(gh api "repos/$ORG/$repo/environments/release" \
+               --jq '.deployment_branch_policy.custom_branch_policies == true' 2>/dev/null) || env_ok=false
+    branches=""
+    if [[ $env_ok == true ]]; then
+      branches=$(gh api "repos/$ORG/$repo/environments/release/deployment-branch-policies" \
+                   --jq '[.branch_policies[].name] | join(",")' 2>/dev/null) || branches=""
+    fi
+    if [[ $env_ok != true || $branches != main ]]; then
+      if [[ $mode == check ]]; then bad "release environment: missing or not limited to main"
+      elif gh api -X PUT "repos/$ORG/$repo/environments/release" --silent --input - <<<'{"deployment_branch_policy":
+             {"protected_branches": false, "custom_branch_policies": true}}' &&
+           { [[ $branches == *main* ]] || gh api -X POST "repos/$ORG/$repo/environments/release/deployment-branch-policies" \
+               -f name=main -f type=branch --silent; }; then
+        say "release environment: main only"
+        [[ -z $branches || $branches == main ]] || bad "release environment: other branches allowed ($branches), remove them by hand"
+      else bad "release environment: could not configure"; fi
+    fi
+    n=$(gh api "repos/$ORG/$repo/environments/release/secrets" --jq '.total_count' 2>/dev/null) || n=0
+    ((n >= 2)) || say "· release environment has no APP_ID/APP_PRIVATE_KEY yet (an org owner adds them)"
+    repo_secrets=$(gh api "repos/$ORG/$repo/actions/secrets" \
+                     --jq '[.secrets[].name | select(. == "APP_ID" or . == "APP_PRIVATE_KEY")] | join(",")' 2>/dev/null) || repo_secrets=""
+    [[ -z $repo_secrets ]] || bad "release bot key stored as a repo secret ($repo_secrets): it must live only in the release environment"
+  fi
+
+  # Files that go in through a PR: report only.
+  has_file "$repo" .github/CODEOWNERS || bad "missing .github/CODEOWNERS"
+  [[ $ci == no ]] || has_file "$repo" .github/dependabot.yml || bad "missing .github/dependabot.yml"
+  [[ $ci != pending ]] || bad "CI: missing the aggregate 'test' job (the ruleset has no required check until it exists)"
+  [[ $release != true ]] || has_file "$repo" .github/workflows/release.yml || bad "missing .github/workflows/release.yml"
+done
+
+exit $drift
