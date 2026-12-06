@@ -5,7 +5,7 @@
     "fogar-gateway":        { "ci": "test",    "release": true,  "team": "push" },
     "fogar-openclaw":       { "ci": "test",    "release": true,  "team": "push" },
     "fogar-agent":          { "ci": "pending", "release": true,  "team": "push" },
-    "fogar-home-assistant": { "ci": "pending", "release": true,  "team": "push" },
+    "fogar-home-assistant": { "ci": "test",    "release": true,  "team": "push" },
     "fogar-tv":             { "ci": "pending", "release": true,  "team": "push" },
     "fogar-landing":        { "ci": "pending", "release": true,  "team": "push" },
     "fogar-skills":         { "ci": "pending", "release": true,  "team": "push" },
