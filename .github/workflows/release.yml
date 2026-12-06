@@ -196,8 +196,8 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          # Solo lo que tiene la instalación de fogar-release-bot (sin issues): pedir más hace fallar el token.
           permission-contents: write
-          permission-issues: write
           permission-pull-requests: write
       - name: Release
         env:
@@ -208,7 +208,9 @@ jobs:
               ["@semantic-release/changelog", {"changelogFile": "CHANGELOG.md"}],
               ["@semantic-release/git", {"assets": ($assets | split(" ") | map(select(. != ""))),
                 "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"}],
-              ["@semantic-release/github", (if $files then {"assets": [{"path": ($dist + "/*")}]} else {} end)]
+              # Sin comentarios, etiquetas ni issues de fallo: el bot no tiene permiso de issues.
+              ["@semantic-release/github", {"successComment": false, "failComment": false, "releasedLabels": false}
+                + (if $files then {"assets": [{"path": ($dist + "/*")}]} else {} end)]
             ]
             # prepare runs in array order: changelog before exec (version files) and git.
             | .plugins |= (.[0:2] + [.[3]] + [.[2]] + .[4:])' > "$RUNNER_TEMP/release.json"
