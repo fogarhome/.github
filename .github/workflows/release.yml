@@ -205,7 +205,7 @@ jobs:
         run: |
           printf '%s' "$RELEASE_CONFIG" | jq --arg assets "$FOGAR_COMMIT_ASSETS" --arg dist "$DIST" --argjson files "$FOGAR_HAS_FILES" '
             .plugins += [
-              ["@semantic-release/changelog", {"changelogFile": "CHANGELOG.md"}],
+              ["@semantic-release/changelog", {"changelogFile": "CHANGELOG.md", "changelogTitle": "# Changelog"}],
               ["@semantic-release/git", {"assets": ($assets | split(" ") | map(select(. != ""))),
                 "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"}],
               # Sin comentarios, etiquetas ni issues de fallo: el bot no tiene permiso de issues.
