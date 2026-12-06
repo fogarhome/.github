@@ -7,7 +7,7 @@
     "fogar-agent":          { "ci": "pending", "release": true,  "team": "push" },
     "fogar-home-assistant": { "ci": "test",    "release": true,  "team": "push" },
     "fogar-tv":             { "ci": "pending", "release": true,  "team": "push" },
-    "fogar-landing":        { "ci": "pending", "release": true,  "team": "push" },
+    "fogar-landing":        { "ci": "test",    "release": true,  "team": "push" },
     "fogar-skills":         { "ci": "pending", "release": true,  "team": "push" },
     "days":                 { "ci": "pending", "release": true,  "team": "push" },
     "jota-transcriber":     { "ci": "test",    "release": true,  "team": "push" },
