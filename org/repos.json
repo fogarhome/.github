@@ -4,7 +4,7 @@
   "repos": {
     "fogar-gateway":        { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-openclaw":       { "ci": "test",    "release": true,  "team": "pull" },
-    "fogar-agent":          { "ci": "pending", "release": true,  "team": "pull" },
+    "fogar-agent":          { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-home-assistant": { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-tv":             { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-landing":        { "ci": "test",    "release": true,  "team": "pull" },
