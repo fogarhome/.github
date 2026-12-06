@@ -162,9 +162,12 @@ for repo in "${repos[@]}"; do
   # Files that go in through a PR: report only.
   has_file "$repo" .github/CODEOWNERS || bad "missing .github/CODEOWNERS"
   [[ $ci == no ]] || has_file "$repo" .github/dependabot.yml || bad "missing .github/dependabot.yml"
-  # The `ci` flag in repos.json is checked against the checks that really ran on main's HEAD.
+  # The `ci` flag in repos.json is checked against the checks that really ran on main's HEAD,
+  # skipping release commits (`chore(release): … [skip ci]`), on which CI never runs.
   if [[ $ci != no ]]; then
-    has_test=$(gh api "repos/$ORG/$repo/commits/HEAD/check-runs?per_page=100" \
+    sha=$(gh api "repos/$ORG/$repo/commits?per_page=10" \
+            --jq '[.[] | select(.commit.message | test("\\[skip ci\\]") | not)][0].sha // "HEAD"' 2>/dev/null) || sha=HEAD
+    has_test=$(gh api "repos/$ORG/$repo/commits/$sha/check-runs?per_page=100" \
                  --jq '[.check_runs[].name] | index("test") != null' 2>/dev/null) || has_test=unknown
     if [[ $ci == pending ]]; then
       if [[ $has_test == true ]]; then bad "CI: main already runs a 'test' job; set ci to 'test' in repos.json"
