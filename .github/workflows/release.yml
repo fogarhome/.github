@@ -21,7 +21,7 @@
 #            run semantic-release (CHANGELOG, version files, tag, GitHub Release with the files).
 # semantic-release and its plugins come from release-tool/ in this repo, installed from its lockfile
 # with --ignore-scripts, before any token is created. The repo must not have its own semantic-release config.
-# Verify a release file: `sha256sum -c SHA256SUMS` and `gh attestation verify <file> -R fogarhome/<repo>`.
+# Verify a release file: `sha256sum -c SHA256SUMS` and `gh attestation verify <file> -R fogarhome/<repo> --signer-repo fogarhome/.github`.
 name: release
 
 on:
