@@ -13,6 +13,7 @@ ORG=fogarhome
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONF="$ROOT/org/repos.json"
 RULESET="$ROOT/org/ruleset-main.json"
+TAG_RULESET="$ROOT/org/ruleset-tags.json"
 
 mode=${1:-}
 [[ $mode == check || $mode == apply ]] || { sed -n '4,5p' "$0"; exit 2; }
@@ -104,20 +105,24 @@ for repo in "${repos[@]}"; do
     else bad "security: could not enable"; fi
   fi
 
-  # Main ruleset: a single one named "main", managed here. Names are case-insensitive on GitHub,
-  # so an older "Main" ruleset is adopted and brought to the standard.
-  want_rs=$(desired_ruleset "$ci")
-  rs_id=$(gh api "repos/$ORG/$repo/rulesets" --jq '.[] | select(.name | ascii_downcase == "main") | .id' 2>/dev/null) || rs_id=""
-  if [[ -z $rs_id ]]; then
-    if [[ $mode == check ]]; then bad "main ruleset: missing"
-    elif gh api -X POST "repos/$ORG/$repo/rulesets" --input - --silent <<<"$want_rs"; then say "main ruleset: created"
-    else bad "main ruleset: could not create"; fi
-  elif ! same_ruleset "$want_rs" "$(gh api "repos/$ORG/$repo/rulesets/$rs_id")"; then
-    if [[ $mode == check ]]; then bad "main ruleset: differs from the template"
-    elif gh api -X PUT "repos/$ORG/$repo/rulesets/$rs_id" --input - --silent <<<"$want_rs"; then say "main ruleset: updated"
-    else bad "main ruleset: could not update"; fi
-  fi
-  others=$(gh api "repos/$ORG/$repo/rulesets" --jq '[.[] | select(.name | ascii_downcase != "main") | .name] | join(", ")' 2>/dev/null) \
+  # Managed rulesets: "main" everywhere, "tags" (v* tags: only the release bot and owners) where the repo releases.
+  # Names are case-insensitive on GitHub, so an older "Main" ruleset is adopted and brought to the standard.
+  managed=(main); [[ $release == true ]] && managed+=(tags)
+  for name in "${managed[@]}"; do
+    if [[ $name == main ]]; then want_rs=$(desired_ruleset "$ci"); else want_rs=$(cat "$TAG_RULESET"); fi
+    rs_id=$(gh api "repos/$ORG/$repo/rulesets" --jq ".[] | select(.name | ascii_downcase == \"$name\") | .id" 2>/dev/null) || rs_id=""
+    if [[ -z $rs_id ]]; then
+      if [[ $mode == check ]]; then bad "$name ruleset: missing"
+      elif gh api -X POST "repos/$ORG/$repo/rulesets" --input - --silent <<<"$want_rs"; then say "$name ruleset: created"
+      else bad "$name ruleset: could not create"; fi
+    elif ! same_ruleset "$want_rs" "$(gh api "repos/$ORG/$repo/rulesets/$rs_id")"; then
+      if [[ $mode == check ]]; then bad "$name ruleset: differs from the template"
+      elif gh api -X PUT "repos/$ORG/$repo/rulesets/$rs_id" --input - --silent <<<"$want_rs"; then say "$name ruleset: updated"
+      else bad "$name ruleset: could not update"; fi
+    fi
+  done
+  others=$(gh api "repos/$ORG/$repo/rulesets" \
+             --jq '[.[] | select(.name | ascii_downcase | IN("main", "tags") | not) | .name] | join(", ")' 2>/dev/null) \
     || others="(could not list rulesets)"
   [[ -z $others ]] || bad "other rulesets in the repo (review and remove by hand): $others"
 

@@ -1,0 +1,14 @@
+{
+  "name": "fogar-release-tool",
+  "private": true,
+  "description": "semantic-release and plugins for the shared release workflow. The lockfile pins the whole tree; Dependabot keeps it current.",
+  "engines": { "node": ">=26.13" },
+  "dependencies": {
+    "@semantic-release/changelog": "7.0.0",
+    "@semantic-release/exec": "7.1.0",
+    "@semantic-release/git": "11.0.1",
+    "@semantic-release/github": "12.0.11",
+    "conventional-changelog-conventionalcommits": "10.4.1",
+    "semantic-release": "26.0.1"
+  }
+}
