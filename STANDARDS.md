@@ -28,6 +28,14 @@ Without these, anyone (including bots) can push directly to `main`. That breaks 
 
 ---
 
+## Language
+
+Everything in fogarhome repositories is written in English: README, `docs/`, CHANGELOG, AGENTS.md / CLAUDE.md, code comments, docstrings, log and error messages, commit messages, and PR and issue titles and bodies.
+
+The only exception is end-user text with translations (i18n): English is the source language, and other languages (e.g. `translations/es.json`, the `es` locale of a website) stay as translations. The same rule is injected into every repo's `AGENTS.md` by [fogar-skills](https://github.com/fogarhome/fogar-skills) (`rules/english.md`).
+
+---
+
 ## Pull Requests
 
 ### Workflow
