@@ -9,6 +9,7 @@ It covers:
 - Commit/PR title convention (required for semantic-release)
 - How to configure semantic-release, Dependabot, and CI for a new repo
 - CI/CD testing requirements
+- Language: everything in English (except i18n translations)
 
 ## Quick rules
 
@@ -16,6 +17,7 @@ It covers:
 2. **PR titles must follow conventional commits** — they become the merge commit message and drive semantic-release
 3. **CI must be green before merging** — tests + lint must pass
 4. **Document new features** — update the relevant README
+5. **Write in English** — docs, comments, logs, errors, commits, PRs and issues; only i18n translations stay in other languages
 
 ## Quick start
 
