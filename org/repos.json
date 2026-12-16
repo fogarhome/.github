@@ -10,7 +10,7 @@
     "fogar-landing":        { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-skills":         { "ci": "test",    "release": true,  "team": "pull" },
     "days":                 { "ci": "pending", "release": true,  "team": "pull" },
-    "jota-transcriber":     { "ci": "test",    "release": true,  "team": "pull" },
+    "fogar-transcriber":    { "ci": "test",    "release": true,  "team": "pull" },
     "jota-speaker":         { "ci": "test",    "release": true,  "team": "pull" },
     "jota-wake-trainer":    { "ci": "test",    "release": true,  "team": "pull" },
     "jota-voice":           { "ci": "pending", "release": true,  "team": "pull" },
