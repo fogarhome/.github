@@ -101,92 +101,39 @@ Any known limitations, side effects, or things reviewers should pay attention to
 
 ## Semantic Release
 
-Configured per-repo via `.github/workflows/release.yml` + `.releaserc.json`.
+Every repo that releases calls the shared workflow, `fogarhome/.github/.github/workflows/release.yml` (see its header for the inputs). The shared workflow owns the semantic-release config and creates the release bot token itself: no `.releaserc*`, no token step and no semantic-release install in the repo.
 
 ### How it works
 1. You merge a PR to `main` with a conventional commit title
-2. GitHub Actions pushes to `main`, triggering the release workflow
+2. The push to `main` triggers the repo's `release` workflow, which calls the shared one
 3. semantic-release analyses the commit messages since the last release
 4. It bumps the version (`patch`, `minor`, or `major`), updates `CHANGELOG.md`, and creates a GitHub Release
 
-### Requirements per repo
-
-**Python repos** (jota-gateway, jota-speaker, jota-voice, jota-wake-trainer):
-- `.releaserc.json` (no `@semantic-release/npm` — use pyproject.toml)
-- `CHANGELOG.md` (initially empty)
-- `.github/workflows/release.yml`
-- `APP_ID` + `APP_PRIVATE_KEY` secrets (GitHub App token)
-
-**C++ repos** (jota-transcriber):
-- Same structure but C++ build in CI
-
-### Release workflow template
+### Caller (`.github/workflows/release.yml` in the repo)
 
 ```yaml
-name: Semantic Release
+name: release
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    uses: fogarhome/.github/.github/workflows/release.yml@main
+    # The release environment secrets (bot key) only reach a workflow from another repo this way.
+    secrets: inherit
     permissions:
       contents: write
-      issues: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Generate Token from Jota-App
-        id: generate_token
-        uses: tibdex/github-app-token@v2
-        with:
-          app_id: ${{ secrets.APP_ID }}
-          private_key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 'lts/*'
-
-      - name: Install Semantic Release
-        run: |
-          npm install -g semantic-release \
-            @semantic-release/changelog \
-            @semantic-release/git \
-            @semantic-release/github
-
-      - name: Run Semantic Release
-        env:
-          GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
-        run: npx semantic-release
+      id-token: write
+      attestations: write
 ```
 
-### .releaserc.json template
-
-```json
-{
-  "branches": ["main"],
-  "plugins": [
-    "@semantic-release/commit-analyzer",
-    "@semantic-release/release-notes-generator",
-    "@semantic-release/changelog",
-    [
-      "@semantic-release/git",
-      {
-        "assets": ["CHANGELOG.md"],
-        "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
-      }
-    ],
-    "@semantic-release/github"
-  ]
-}
-```
+Add `with:` (`build`, `version-cmd`, `commit-assets`, `dist-dir`) when the repo publishes files or keeps a version file.
+`APP_ID` and `APP_PRIVATE_KEY` are stored only in the `release` environment (never as repo secrets).
 
 ---
 
@@ -323,7 +270,6 @@ When creating a new repo, set up from day 1:
 ### Files
 - [ ] `README.md` — with quick start, architecture, and API reference
 - [ ] `CHANGELOG.md` — initially empty
-- [ ] `.releaserc.json` — semantic release config
 - [ ] `.github/workflows/test.yml` — lint + unit + integration
 - [ ] `.github/workflows/release.yml` — semantic release
 - [ ] `.github/dependabot.yml` — automated dependency updates
@@ -331,7 +277,7 @@ When creating a new repo, set up from day 1:
 
 ### GitHub Settings
 - [ ] Branch protection on `main` (require PR + status checks)
-- [ ] Secrets: `APP_ID`, `APP_PRIVATE_KEY` (for semantic-release)
+- [ ] `APP_ID` and `APP_PRIVATE_KEY` are stored only in the `release` environment (never as repo secrets)
 - [ ] Topics: set meaningful tags (e.g. `tts`, `kokoro`, `websocket`, `python`)
 
 ---
@@ -344,4 +290,4 @@ When creating a new repo, set up from day 1:
 | `APP_PRIVATE_KEY` | release workflow | GitHub App private key (PEM) |
 | `HA_TOKEN` | Home Assistant scripts | HA long-lived access token |
 
-Store secrets at: **Repo Settings → Secrets and variables → Actions**
+`APP_ID` and `APP_PRIVATE_KEY` are stored only in the `release` environment (never as repo secrets): **Repo Settings → Environments → release**. Other secrets: **Repo Settings → Secrets and variables → Actions**.
