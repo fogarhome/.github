@@ -17,7 +17,7 @@ New repo: add one line to `org/repos.json`, then run `apply` for it.
 
 ### What every repo gets
 - **Pull request required** to change `main`; no force-push, no deletion; review threads must be resolved.
-- **Fork model: only org owners have write access.** Collaborators (the `colaboradores` team) get read access, fork the repo and open PRs from their fork, so only owners can merge, and fork PRs never see the repo's secrets. `check` reports any other team, or direct collaborator who is not an owner, with write, maintain or admin. Owners merge normally once `test` passes (also from the mobile app). The owner bypass (PR-only, never direct pushes) is an escape hatch for PRs whose checks cannot run, e.g. bot PRs created with the Actions token; it also skips the checks. The release bot can push to `main` (version commit and tag) where the repo releases, unless `bot_push` is `false` in `org/repos.json`.
+- **Fork model: only org owners have write access.** Collaborators (the `colaboradores` team) get read access, fork the repo and open PRs from their fork, so only owners can merge, and fork PRs never see the repo's secrets. `check` reports any other team, or direct collaborator who is not an owner, with write, maintain or admin. Owners merge normally once `test` passes (also from the mobile app). The owner bypass (PR-only, never direct pushes) is an escape hatch for PRs whose checks cannot run, e.g. bot PRs created with the Actions token; it also skips the checks. The release bot can push to `main` (version commit and tag) where the repo releases, unless `bot_push` is `false` in `org/repos.json`. `bot_push: false` needs `commit-assets: ""` in the repo's release caller (otherwise the release fails when it pushes to `main`), so those repos get no CHANGELOG.md update on `main`.
 - **One required check, `test`:** an aggregate job in the CI that only passes when every other job passes, and the branch must be up to date with `main` (strict). Every code repo must have a useful CI that runs its tests on each PR. Repos marked `ci: pending` in `org/repos.json` have no required check until they get that job (so their PRs are not blocked forever); `check` reports them.
 - **Secret scanning, push protection and Dependabot security updates** enabled.
 - **Immutable releases** where the repo releases: once published, a release's files and tag cannot change.
@@ -133,6 +133,7 @@ jobs:
 ```
 
 Add `with:` (`build`, `version-cmd`, `commit-assets`, `dist-dir`) when the repo publishes files or keeps a version file.
+If the repo has `"bot_push": false` in `org/repos.json`, set `commit-assets: ""`: the bot cannot push to its `main`, so the release commits nothing back (CHANGELOG.md is not updated on `main`; the notes stay in the GitHub Release).
 `APP_ID` and `APP_PRIVATE_KEY` are stored only in the `release` environment (never as repo secrets).
 
 ---
