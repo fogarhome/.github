@@ -56,6 +56,15 @@ main_rs() {  # $1 = ci, $2 = bot_push
   else printf '%s\n' "$tpl"; fi
 }
 
+# perm <login|slug> <role>: a collaborator (or, with a third argument, a team) as GitHub lists it.
+perm() {
+  jq -nc --arg n "$1" --arg r "$2" --arg kind "${3:-user}" '
+    {read: "pull", triage: "triage", write: "push", maintain: "maintain", admin: "admin"}[$r] as $p
+    | (["pull", "triage", "push", "maintain", "admin"] | index($p)) as $i
+    | {permissions: {pull: ($i >= 0), triage: ($i >= 1), push: ($i >= 2), maintain: ($i >= 3), admin: ($i >= 4)}}
+    + if $kind == "team" then {slug: $n, permission: $p} else {login: $n, role_name: $r} end'
+}
+
 # baseline <repo> <ci> <release> [bot_push]: fixtures of a repo that follows the standard (bot_push defaults to release).
 baseline() {
   local r=$1 ci=$2 release=$3 bot_push=${4:-$3} p="repos/fogarhome/$1"
@@ -63,6 +72,9 @@ baseline() {
   fx "$p" '{"default_branch": "main", "security_and_analysis": {"secret_scanning": {"status": "enabled"},
            "secret_scanning_push_protection": {"status": "enabled"}, "dependabot_security_updates": {"status": "enabled"}}}'
   fx "$p/contents/.github/CODEOWNERS" '{}'
+  fx "orgs/fogarhome/members?role=admin&per_page=100" '[{"login": "owner-a"}]'
+  fx "$p/teams?per_page=100" '[]'
+  fx "$p/collaborators?affiliation=direct&per_page=100" "[$(perm owner-a admin)]"
   fx "$p/rulesets/1" "$(main_rs "$ci" "$bot_push")"
   if [[ $release == true ]]; then
     fx "$p/rulesets" '[{"id": 1, "name": "main"}, {"id": 2, "name": "tags"}]'
@@ -144,6 +156,21 @@ run fogar-gateway; expect_drift "fogar-gateway (release true) still wants the bo
 baseline .github no false
 edit repos/fogarhome/.github/rulesets/1 ".bypass_actors += [$bot]"
 run .github; expect_drift ".github (release false) with the bot on main is drift" "main ruleset: differs from the template"
+
+# Writers outside the fork model: other teams or non-owner direct collaborators with write or more.
+baseline fogar-gateway test true
+fx "repos/fogarhome/fogar-gateway/teams?per_page=100" "[$(perm devs write team)]"
+run fogar-gateway; expect_drift "team devs with push is drift" "write access outside the fork model (change by hand): team devs (push)"
+fx "repos/fogarhome/fogar-gateway/teams?per_page=100" "[$(perm devs triage team), $(perm colaboradores read team)]"
+run fogar-gateway; expect_clean "team devs with triage and the managed team with read are not"
+fx "repos/fogarhome/fogar-gateway/collaborators?affiliation=direct&per_page=100" "[$(perm owner-a admin), $(perm dev-b write)]"
+run fogar-gateway; expect_drift "non-owner collaborator with write is drift" "user dev-b (write)"
+expect_no "owner with admin is not" "owner-a"
+fx "repos/fogarhome/fogar-gateway/collaborators?affiliation=direct&per_page=100" "[$(perm owner-a admin), $(perm dev-b triage)]"
+run fogar-gateway; expect_clean "non-owner collaborator with triage is not"
+baseline .github no false
+fx "repos/fogarhome/.github/teams?per_page=100" "[$(perm devs maintain team)]"
+run .github; expect_drift "team devs with maintain on .github is drift" "team devs (maintain)"
 
 bash -n "$SCRIPT" && ok "bash -n fogar-repos.sh" || ko "bash -n fogar-repos.sh"
 

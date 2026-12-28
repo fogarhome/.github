@@ -20,6 +20,7 @@ mode=${1:-}
 shift
 if (($#)); then repos=("$@"); else mapfile -t repos < <(jq -r '.repos | keys[]' "$CONF"); fi
 team=$(jq -r '.team' "$CONF")
+owners=$(gh api "orgs/$ORG/members?role=admin&per_page=100" --jq '[.[].login]')
 
 drift=0
 say() { printf '  %s\n' "$*"; }
@@ -89,6 +90,16 @@ for repo in "${repos[@]}"; do
   elif [[ $team_err == *"HTTP 404"* ]]; then
     say "· team '$team' does not exist yet (created once, by hand)"
   else bad "could not read team '$team': $team_err"; fi
+
+  # Fork model: only owners write. Any other team, or a direct collaborator who is not an owner, with push,
+  # maintain or admin is drift. Report only: apply does not change it.
+  if rteams=$(gh api "repos/$ORG/$repo/teams?per_page=100" 2>/dev/null) &&
+     collabs=$(gh api "repos/$ORG/$repo/collaborators?affiliation=direct&per_page=100" 2>/dev/null); then
+    writers=$(jq -rn --argjson t "$rteams" --argjson c "$collabs" --argjson o "$owners" --arg team "$team" '
+      [($t[] | select(.slug != $team and .permissions.push) | "team \(.slug) (\(.permission))"),
+       ($c[] | select(.permissions.push and (.login | IN($o[]) | not)) | "user \(.login) (\(.role_name))")] | join(", ")')
+    [[ -z $writers ]] || bad "write access outside the fork model (change by hand): $writers"
+  else bad "could not list the teams and collaborators of the repo"; fi
   [[ $team_only == true ]] && continue
 
   # The release environment allows the branch "main" by name; the ruleset protects the default branch.
