@@ -25,14 +25,18 @@ drift=0
 say() { printf '  %s\n' "$*"; }
 bad() { printf '  ✗ %s\n' "$*"; drift=1; }
 
-# Wanted ruleset for a repo: the template, plus the required `test` check once the repo has that job.
-desired_ruleset() {
+# Wanted ruleset for a repo: the template, without the release bot bypass where the bot does not push to main,
+# plus the required `test` check once the repo has that job.
+desired_ruleset() {  # $1 = ci, $2 = bot_push
+  local base
+  if [[ $2 == true ]]; then base=$(cat "$RULESET")
+  else base=$(jq '.bypass_actors |= map(select(.actor_type != "Integration"))' "$RULESET"); fi
   if [[ $1 == test ]]; then
     jq '.rules += [{type: "required_status_checks", parameters: {
           strict_required_status_checks_policy: true, do_not_enforce_on_create: false,
-          required_status_checks: [{context: "test"}]}}]' "$RULESET"
+          required_status_checks: [{context: "test"}]}}]' <<<"$base"
   else
-    cat "$RULESET"
+    printf '%s\n' "$base"
   fi
 }
 
@@ -69,6 +73,8 @@ for repo in "${repos[@]}"; do
   [[ -n $cfg ]] || { bad "not in org/repos.json"; continue; }
   ci=$(jq -r '.ci' <<<"$cfg"); release=$(jq -r '.release' <<<"$cfg")
   perm=$(jq -r '.team' <<<"$cfg"); team_only=$(jq -r '.team_only // false' <<<"$cfg")
+  # has(), not //: jq would take an explicit false as missing.
+  bot_push=$(jq -r 'if has("bot_push") then .bot_push else .release end' <<<"$cfg")
 
   # Team: exact permission on every listed repo. Only a 404 means "not created yet"; other errors are reported.
   if team_err=$(gh api "orgs/$ORG/teams/$team" --silent 2>&1); then
@@ -109,7 +115,7 @@ for repo in "${repos[@]}"; do
   # Names are case-insensitive on GitHub, so an older "Main" ruleset is adopted and brought to the standard.
   managed=(main); [[ $release == true ]] && managed+=(tags)
   for name in "${managed[@]}"; do
-    if [[ $name == main ]]; then want_rs=$(desired_ruleset "$ci"); else want_rs=$(cat "$TAG_RULESET"); fi
+    if [[ $name == main ]]; then want_rs=$(desired_ruleset "$ci" "$bot_push"); else want_rs=$(cat "$TAG_RULESET"); fi
     rs_id=$(gh api "repos/$ORG/$repo/rulesets" --jq ".[] | select(.name | ascii_downcase == \"$name\") | .id" 2>/dev/null) || rs_id=""
     if [[ -z $rs_id ]]; then
       if [[ $mode == check ]]; then bad "$name ruleset: missing"

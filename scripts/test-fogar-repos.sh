@@ -46,21 +46,24 @@ chmod +x "$tmp/bin/gh"
 fx() { mkdir -p "$(dirname "$FIX/$1")"; printf '%s\n' "$2" >"$FIX/$1.json"; }
 
 # The ruleset a repo should have, written here on its own (not taken from the script).
-main_rs() {  # $1 = ci
+main_rs() {  # $1 = ci, $2 = bot_push
+  local tpl
+  if [[ $2 == true ]]; then tpl=$(cat "$ROOT/org/ruleset-main.json")
+  else tpl=$(jq '.bypass_actors |= map(select(.actor_id != 3093708))' "$ROOT/org/ruleset-main.json"); fi
   if [[ $1 == test ]]; then
     jq '.rules += [{type: "required_status_checks", parameters: {strict_required_status_checks_policy: true,
-          do_not_enforce_on_create: false, required_status_checks: [{context: "test"}]}}]' "$ROOT/org/ruleset-main.json"
-  else cat "$ROOT/org/ruleset-main.json"; fi
+          do_not_enforce_on_create: false, required_status_checks: [{context: "test"}]}}]' <<<"$tpl"
+  else printf '%s\n' "$tpl"; fi
 }
 
-# baseline <repo> <ci> <release>: fixtures of a repo that follows the standard.
+# baseline <repo> <ci> <release> [bot_push]: fixtures of a repo that follows the standard (bot_push defaults to release).
 baseline() {
-  local r=$1 ci=$2 release=$3 p="repos/fogarhome/$1"
+  local r=$1 ci=$2 release=$3 bot_push=${4:-$3} p="repos/fogarhome/$1"
   rm -rf "$FIX"; mkdir -p "$FIX"; : >"$LOG"
   fx "$p" '{"default_branch": "main", "security_and_analysis": {"secret_scanning": {"status": "enabled"},
            "secret_scanning_push_protection": {"status": "enabled"}, "dependabot_security_updates": {"status": "enabled"}}}'
   fx "$p/contents/.github/CODEOWNERS" '{}'
-  fx "$p/rulesets/1" "$(main_rs "$ci")"
+  fx "$p/rulesets/1" "$(main_rs "$ci" "$bot_push")"
   if [[ $release == true ]]; then
     fx "$p/rulesets" '[{"id": 1, "name": "main"}, {"id": 2, "name": "tags"}]'
     fx "$p/rulesets/2" "$(cat "$ROOT/org/ruleset-tags.json")"
@@ -126,6 +129,21 @@ run fogar-gateway; expect_drift "immutable releases 404 is drift" "immutable rel
 baseline .github no false; run .github
 if grep -q immutable-releases "$LOG"; then ko "repo without releases: immutable releases not queried"
 else ok "repo without releases: immutable releases not queried"; fi
+
+# Release bot bypass on main: only where bot_push (default: release) is true; always kept on tags.
+bot='{"actor_id": 3093708, "actor_type": "Integration", "bypass_mode": "always"}'
+baseline fogar-skills test true false; run fogar-skills; expect_clean "fogar-skills (bot_push false) without the bot on main"
+edit repos/fogarhome/fogar-skills/rulesets/1 ".bypass_actors += [$bot]"
+run fogar-skills; expect_drift "fogar-skills (bot_push false) with the bot on main is drift" "main ruleset: differs from the template"
+baseline fogar-skills test true false
+edit repos/fogarhome/fogar-skills/rulesets/2 '.bypass_actors |= map(select(.actor_id != 3093708))'
+run fogar-skills; expect_drift "fogar-skills keeps the bot on tags" "tags ruleset: differs from the template"
+baseline fogar-gateway test true
+edit repos/fogarhome/fogar-gateway/rulesets/1 '.bypass_actors |= map(select(.actor_id != 3093708))'
+run fogar-gateway; expect_drift "fogar-gateway (release true) still wants the bot on main" "main ruleset: differs from the template"
+baseline .github no false
+edit repos/fogarhome/.github/rulesets/1 ".bypass_actors += [$bot]"
+run .github; expect_drift ".github (release false) with the bot on main is drift" "main ruleset: differs from the template"
 
 bash -n "$SCRIPT" && ok "bash -n fogar-repos.sh" || ko "bash -n fogar-repos.sh"
 
