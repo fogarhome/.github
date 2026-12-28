@@ -69,6 +69,7 @@ baseline() {
     fx "$p/environments/release/secrets" '{"secrets": [{"name": "APP_ID"}, {"name": "APP_PRIVATE_KEY"}]}'
     for w in actions/secrets actions/organization-secrets dependabot/secrets; do fx "$p/$w" '{"secrets": []}'; done
     fx "$p/contents/.github/workflows/release.yml" '{}'
+    fx "$p/immutable-releases" '{"enabled": true, "enforced_by_owner": false}'
   else
     fx "$p/rulesets" '[{"id": 1, "name": "main"}]'
   fi
@@ -115,6 +116,16 @@ baseline .github no false; run .github; expect_clean ".github baseline"
 baseline fogar-gateway test true
 edit repos/fogarhome/fogar-gateway/rulesets/2 '.conditions.ref_name.include = ["refs/tags/v*"]'
 run fogar-gateway; expect_drift "tags ruleset limited to v* is drift" "tags ruleset: differs from the template"
+
+# Immutable releases where the repo releases: off (enabled:false or 404) is drift, on is not.
+baseline fogar-gateway test true
+fx repos/fogarhome/fogar-gateway/immutable-releases '{"enabled": false, "enforced_by_owner": false}'
+run fogar-gateway; expect_drift "immutable releases enabled:false is drift" "immutable releases: off"
+rm "$FIX/repos/fogarhome/fogar-gateway/immutable-releases.json"
+run fogar-gateway; expect_drift "immutable releases 404 is drift" "immutable releases: off"
+baseline .github no false; run .github
+if grep -q immutable-releases "$LOG"; then ko "repo without releases: immutable releases not queried"
+else ok "repo without releases: immutable releases not queried"; fi
 
 bash -n "$SCRIPT" && ok "bash -n fogar-repos.sh" || ko "bash -n fogar-repos.sh"
 

@@ -2,7 +2,7 @@
 # Standard settings for the fogarhome repos. The Free plan has no org-wide rulesets, so they are applied repo by repo.
 #
 #   scripts/fogar-repos.sh check [repo...]   read-only: lists what drifts from the standard; exits 1 if anything does
-#   scripts/fogar-repos.sh apply [repo...]   applies the main ruleset, code security, the release environment and team access; idempotent
+#   scripts/fogar-repos.sh apply [repo...]   applies the main ruleset, code security, immutable releases, the release environment and team access; idempotent
 #
 # Needs `jq` and `gh` authenticated with admin rights on fogarhome. With no repos, it runs on every repo in org/repos.json.
 # Files that live in each repo (CODEOWNERS, dependabot.yml, release.yml, the `test` job) are only checked:
@@ -125,6 +125,14 @@ for repo in "${repos[@]}"; do
              --jq '[.[] | select(.name | ascii_downcase | IN("main", "tags") | not) | .name] | join(", ")' 2>/dev/null) \
     || others="(could not list rulesets)"
   [[ -z $others ]] || bad "other rulesets in the repo (review and remove by hand): $others"
+
+  # Immutable releases: once published, nobody (the bot included) changes a release's files or its tag.
+  # GitHub answers enabled:false, or 404, while they are off.
+  if [[ $release == true && $(gh api "repos/$ORG/$repo/immutable-releases" --jq .enabled 2>/dev/null) != true ]]; then
+    if [[ $mode == check ]]; then bad "immutable releases: off"
+    elif gh api -X PUT "repos/$ORG/$repo/immutable-releases" --silent; then say "immutable releases: on"
+    else bad "immutable releases: could not enable"; fi
+  fi
 
   # Release environment: the release bot key can only be used from main.
   if [[ $release == true ]]; then
