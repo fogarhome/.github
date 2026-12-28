@@ -66,8 +66,9 @@ env:
   REJECT_REPO_CONFIG: |
     found=""
     for f in .releaserc* release.config.* .config/releaserc* .config/config.* package.yaml; do
-      if [ -e "$f" ]; then found="$found $f"; fi
+      if [ -e "$f" ] || [ -L "$f" ]; then found="$found $f"; fi
     done
+    if [ -L .config ]; then found="$found .config(link)"; fi
     if [ -f package.json ] && jq -e 'has("release") or has("cosmiconfig")' package.json >/dev/null; then
       found="$found package.json(release/cosmiconfig)"
     fi
@@ -182,8 +183,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Reject a repo-level semantic-release config (it would override this one)
-        run: bash -ec "$REJECT_REPO_CONFIG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fogarhome/.github
@@ -203,6 +202,9 @@ jobs:
       - name: Verify the files against SHA256SUMS
         if: inputs.build != ''
         run: cd "$DIST" && sha256sum -c SHA256SUMS
+      # After everything that writes to the workspace (download-artifact may use dist-dir ".").
+      - name: Reject a repo-level semantic-release config (it would override this one)
+        run: bash -ec "$REJECT_REPO_CONFIG"
       - name: Release bot token
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
