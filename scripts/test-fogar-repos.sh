@@ -156,6 +156,12 @@ run fogar-gateway; expect_drift "fogar-gateway (release true) still wants the bo
 baseline .github no false
 edit repos/fogarhome/.github/rulesets/1 ".bypass_actors += [$bot]"
 run .github; expect_drift ".github (release false) with the bot on main is drift" "main ruleset: differs from the template"
+for r in days jota-voice; do
+  baseline $r pending true false; run $r  # ci pending always reports the missing test job, so only the ruleset is checked
+  if ! grep -F '✗' <<<"$out" | grep -qF "main ruleset"; then ok "$r (bot_push false) without the bot on main"; else ko "$r (bot_push false) without the bot on main"; fi
+  edit repos/fogarhome/$r/rulesets/1 ".bypass_actors += [$bot]"
+  run $r; expect_drift "$r (bot_push false) with the bot on main is drift" "main ruleset: differs from the template"
+done
 
 # Writers outside the fork model: other teams or non-owner direct collaborators with write or more.
 baseline fogar-gateway test true

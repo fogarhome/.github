@@ -9,11 +9,11 @@
     "fogar-tv":             { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-landing":        { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-skills":         { "ci": "test",    "release": true,  "team": "pull", "bot_push": false },
-    "days":                 { "ci": "pending", "release": true,  "team": "pull" },
+    "days":                 { "ci": "pending", "release": true,  "team": "pull", "bot_push": false },
     "fogar-transcriber":    { "ci": "test",    "release": true,  "team": "pull" },
     "jota-speaker":         { "ci": "test",    "release": true,  "team": "pull" },
     "jota-wake-trainer":    { "ci": "test",    "release": true,  "team": "pull" },
-    "jota-voice":           { "ci": "pending", "release": true,  "team": "pull" },
+    "jota-voice":           { "ci": "pending", "release": true,  "team": "pull", "bot_push": false },
     ".github":              { "ci": "no",      "release": false, "team": "pull" },
     "fogar-brand":          { "ci": "no",      "release": false, "team": "pull", "team_only": true }
   }
