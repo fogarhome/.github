@@ -172,6 +172,32 @@ baseline .github no false
 fx "repos/fogarhome/.github/teams?per_page=100" "[$(perm devs maintain team)]"
 run .github; expect_drift "team devs with maintain on .github is drift" "team devs (maintain)"
 
+# The managed team (colaboradores) is checked by the team control, not by the writers one.
+baseline fogar-gateway test true
+fx orgs/fogarhome/teams/colaboradores '{"slug": "colaboradores"}'
+fx "repos/fogarhome/fogar-gateway/teams?per_page=100" "[$(perm colaboradores read team)]"
+fx orgs/fogarhome/teams/colaboradores/repos/fogarhome/fogar-gateway '{"role_name": "read"}'
+run fogar-gateway; expect_clean "managed team with read is not drift"
+fx "repos/fogarhome/fogar-gateway/teams?per_page=100" "[$(perm colaboradores write team)]"
+fx orgs/fogarhome/teams/colaboradores/repos/fogarhome/fogar-gateway '{"role_name": "write"}'
+run fogar-gateway; expect_drift "managed team with push is drift (team control)" "team colaboradores: has 'write', should have 'read'"
+expect_no "managed team is not reported twice (writers control)" "team colaboradores (push)"
+
+# Listing errors are drift, never "no writers".
+baseline fogar-gateway test true
+rm "$FIX/repos/fogarhome/fogar-gateway/teams?per_page=100.json"
+run fogar-gateway; expect_drift "teams cannot be listed" "could not list the teams and collaborators of the repo"
+baseline fogar-gateway test true
+rm "$FIX/repos/fogarhome/fogar-gateway/collaborators?affiliation=direct&per_page=100.json"
+run fogar-gateway; expect_drift "collaborators cannot be listed" "could not list the teams and collaborators of the repo"
+
+# team_only repo (fogar-brand): only team access and writers are checked.
+baseline fogar-brand no false; run fogar-brand; expect_clean "fogar-brand (team_only) baseline"
+if grep -qE 'rulesets|immutable-releases|environments' "$LOG"; then ko "fogar-brand (team_only): no rulesets, releases or environments queried"
+else ok "fogar-brand (team_only): no rulesets, releases or environments queried"; fi
+fx "repos/fogarhome/fogar-brand/teams?per_page=100" "[$(perm devs write team)]"
+run fogar-brand; expect_drift "fogar-brand (team_only) with devs push is drift" "team devs (push)"
+
 bash -n "$SCRIPT" && ok "bash -n fogar-repos.sh" || ko "bash -n fogar-repos.sh"
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
