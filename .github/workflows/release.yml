@@ -165,7 +165,7 @@ jobs:
   release:
     needs: [version, build]
     # build is skipped when the repo has no build; it must not have failed.
-    if: always() && needs.version.outputs.version != '' && needs.version.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: ${{ !cancelled() && needs.version.outputs.version != '' && needs.version.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
