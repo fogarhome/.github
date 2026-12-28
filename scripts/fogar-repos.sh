@@ -105,7 +105,7 @@ for repo in "${repos[@]}"; do
     else bad "security: could not enable"; fi
   fi
 
-  # Managed rulesets: "main" everywhere, "tags" (v* tags: only the release bot and owners) where the repo releases.
+  # Managed rulesets: "main" everywhere, "tags" (every tag: only the release bot and owners) where the repo releases.
   # Names are case-insensitive on GitHub, so an older "Main" ruleset is adopted and brought to the standard.
   managed=(main); [[ $release == true ]] && managed+=(tags)
   for name in "${managed[@]}"; do

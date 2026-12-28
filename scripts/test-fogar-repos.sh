@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Offline test for scripts/fogar-repos.sh `check`: a fake `gh` first in PATH answers from fixtures written here,
+# logs every call and refuses anything that could write (-X, -f, -F, --input...). No network, no token, temporary HOME.
+#
+#   scripts/test-fogar-repos.sh
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SCRIPT="$ROOT/scripts/fogar-repos.sh"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/home"
+FIX="$tmp/fix" LOG="$tmp/gh.log"
+
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+# Fake gh: only `gh api <path> [--jq X] [--silent] [-H X] [--paginate]`, answered from $FAKE_GH_FIX/<path>.json.
+printf '%s\n' "$*" >>"$FAKE_GH_LOG"
+deny() { printf 'FORBIDDEN %s\n' "$*" >>"$FAKE_GH_LOG"; echo "fake gh: refused: $*" >&2; exit 99; }
+[[ ${1:-} == api ]] || deny "$@"
+shift
+path="" jqx="" silent=false
+while (($#)); do
+  case $1 in
+    --jq) jqx=$2; shift 2 ;;
+    --silent) silent=true; shift ;;
+    -H) shift 2 ;;
+    --paginate) shift ;;
+    -X*|--method*|-f*|-F*|--field*|--raw-field*|--input*) deny "$@" ;;
+    -*) deny "unknown flag $1" ;;
+    *) [[ -z $path ]] || deny "second path $1"; path=$1; shift ;;
+  esac
+done
+file="$FAKE_GH_FIX/$path.json"
+if [[ ! -f $file ]]; then
+  [[ $silent == true ]] || echo '{"message":"Not Found","status":"404"}'
+  echo "gh: Not Found (HTTP 404)" >&2
+  exit 1
+fi
+[[ $silent == true ]] && exit 0
+if [[ -n $jqx ]]; then jq -r "$jqx" "$file"; else cat "$file"; fi
+EOF
+chmod +x "$tmp/bin/gh"
+
+# fx <path> <json>: fixture for `gh api <path>`.
+fx() { mkdir -p "$(dirname "$FIX/$1")"; printf '%s\n' "$2" >"$FIX/$1.json"; }
+
+# The ruleset a repo should have, written here on its own (not taken from the script).
+main_rs() {  # $1 = ci
+  if [[ $1 == test ]]; then
+    jq '.rules += [{type: "required_status_checks", parameters: {strict_required_status_checks_policy: true,
+          do_not_enforce_on_create: false, required_status_checks: [{context: "test"}]}}]' "$ROOT/org/ruleset-main.json"
+  else cat "$ROOT/org/ruleset-main.json"; fi
+}
+
+# baseline <repo> <ci> <release>: fixtures of a repo that follows the standard.
+baseline() {
+  local r=$1 ci=$2 release=$3 p="repos/fogarhome/$1"
+  rm -rf "$FIX"; mkdir -p "$FIX"; : >"$LOG"
+  fx "$p" '{"default_branch": "main", "security_and_analysis": {"secret_scanning": {"status": "enabled"},
+           "secret_scanning_push_protection": {"status": "enabled"}, "dependabot_security_updates": {"status": "enabled"}}}'
+  fx "$p/contents/.github/CODEOWNERS" '{}'
+  fx "$p/rulesets/1" "$(main_rs "$ci")"
+  if [[ $release == true ]]; then
+    fx "$p/rulesets" '[{"id": 1, "name": "main"}, {"id": 2, "name": "tags"}]'
+    fx "$p/rulesets/2" "$(cat "$ROOT/org/ruleset-tags.json")"
+    fx "$p/environments/release" '{"deployment_branch_policy": {"custom_branch_policies": true}}'
+    fx "$p/environments/release/deployment-branch-policies" '{"branch_policies": [{"name": "main", "type": "branch"}]}'
+    fx "$p/environments/release/secrets" '{"secrets": [{"name": "APP_ID"}, {"name": "APP_PRIVATE_KEY"}]}'
+    for w in actions/secrets actions/organization-secrets dependabot/secrets; do fx "$p/$w" '{"secrets": []}'; done
+    fx "$p/contents/.github/workflows/release.yml" '{}'
+  else
+    fx "$p/rulesets" '[{"id": 1, "name": "main"}]'
+  fi
+  if [[ $ci != no ]]; then
+    fx "$p/contents/.github/dependabot.yml" '{}'
+    fx "$p/commits?per_page=10" '[{"sha": "abc123", "commit": {"message": "feat: x"}}]'
+    fx "$p/commits/abc123/check-runs?per_page=100" '{"check_runs": [{"name": "test"}]}'
+  fi
+}
+
+# Edits a fixture in place with a jq filter.
+edit() { local f="$FIX/$1.json"; jq "$2" "$f" >"$f.new" && mv "$f.new" "$f"; }
+
+fails=0 out="" code=0
+run() {
+  out=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+          HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config" GH_CONFIG_DIR="$tmp/home/.config/gh" \
+          PATH="$tmp/bin:$PATH" FAKE_GH_FIX="$FIX" FAKE_GH_LOG="$LOG" \
+          bash "$SCRIPT" check "$@" 2>&1) && code=0 || code=$?
+  if grep -q '^FORBIDDEN' "$LOG"; then echo "FAIL: the script tried to write: $(grep '^FORBIDDEN' "$LOG")"; fails=$((fails + 1)); fi
+}
+ok() { echo "ok   - $1"; }
+ko() { echo "FAIL - $1"; printf '%s\n' "$out" | sed 's/^/       /'; fails=$((fails + 1)); }
+expect_clean() { if [[ $code == 0 && $out != *✗* ]]; then ok "$1"; else ko "$1 (exit $code)"; fi; }
+expect_drift() {  # $1 = name, $2 = text that must be in a ✗ line
+  if [[ $code == 1 ]] && grep -F '✗' <<<"$out" | grep -qF -- "$2"; then ok "$1"; else ko "$1 (exit $code, wanted: $2)"; fi
+}
+expect_no() {  # $1 = name, $2 = text that must not be in any ✗ line
+  if ! grep -F '✗' <<<"$out" | grep -qF -- "$2"; then ok "$1"; else ko "$1 (unexpected: $2)"; fi
+}
+
+# The fake gh itself refuses writes.
+: >"$LOG"
+if FAKE_GH_FIX="$FIX" FAKE_GH_LOG="$LOG" "$tmp/bin/gh" api -X PUT repos/fogarhome/x/immutable-releases 2>/dev/null; then
+  ko "fake gh refuses -X"
+else ok "fake gh refuses -X"; fi
+: >"$LOG"
+
+# Baselines follow the standard: no drift.
+baseline fogar-gateway test true; run fogar-gateway; expect_clean "fogar-gateway baseline"
+baseline .github no false; run .github; expect_clean ".github baseline"
+
+# Tags ruleset: every tag, not only v*.
+baseline fogar-gateway test true
+edit repos/fogarhome/fogar-gateway/rulesets/2 '.conditions.ref_name.include = ["refs/tags/v*"]'
+run fogar-gateway; expect_drift "tags ruleset limited to v* is drift" "tags ruleset: differs from the template"
+
+bash -n "$SCRIPT" && ok "bash -n fogar-repos.sh" || ko "bash -n fogar-repos.sh"
+
+if ((fails)); then echo "$fails failed"; exit 1; fi
+echo "all passed"
