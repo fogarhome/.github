@@ -153,6 +153,11 @@ run fogar-skills; expect_drift "fogar-skills keeps the bot on tags" "tags rulese
 baseline fogar-gateway test true
 edit repos/fogarhome/fogar-gateway/rulesets/1 '.bypass_actors |= map(select(.actor_id != 3093708))'
 run fogar-gateway; expect_drift "fogar-gateway (release true) still wants the bot on main" "main ruleset: differs from the template"
+for r in fogar-tv fogar-transcriber; do
+  baseline $r test true false; run $r; expect_clean "$r (bot_push false) without the bot on main"
+  edit repos/fogarhome/$r/rulesets/1 ".bypass_actors += [$bot]"
+  run $r; expect_drift "$r (bot_push false) with the bot on main is drift" "main ruleset: differs from the template"
+done
 baseline .github no false
 edit repos/fogarhome/.github/rulesets/1 ".bypass_actors += [$bot]"
 run .github; expect_drift ".github (release false) with the bot on main is drift" "main ruleset: differs from the template"
