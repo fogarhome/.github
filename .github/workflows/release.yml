@@ -61,6 +61,20 @@ env:
   TOOL_DIR: .fogar-release-tool
   # semantic-release resolves plugins from the repo's directory; point it at the tool's modules instead.
   NODE_PATH: ${{ github.workspace }}/.fogar-release-tool/release-tool/node_modules
+  # Fails if the repo has files semantic-release (cosmiconfig) would load as config: they would override this one.
+  # package.json#repository is not rejected: --repository-url takes precedence over it.
+  REJECT_REPO_CONFIG: |
+    found=""
+    for f in .releaserc* release.config.* .config/releaserc* .config/config.* package.yaml; do
+      if [ -e "$f" ] || [ -L "$f" ]; then found="$found $f"; fi
+    done
+    if [ -L .config ]; then found="$found .config(link)"; fi
+    if [ -f package.json ] && jq -e 'has("release") or has("cosmiconfig")' package.json >/dev/null; then
+      found="$found package.json(release/cosmiconfig)"
+    fi
+    if [ -n "$found" ]; then
+      echo "::error::Remove the repo's semantic-release config:$found. The shared workflow owns it."; exit 1
+    fi
   # semantic-release config. Plugins that need the bot key (git, github) are added only in the release job.
   # verifyReleaseCmd records the version (version job) and checks it did not change since the build (release job).
   RELEASE_CONFIG: |
@@ -89,10 +103,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Reject a repo-level semantic-release config (it would override this one)
-        run: |
-          if ls .releaserc* release.config.* >/dev/null 2>&1 || { [ -f package.json ] && jq -e 'has("release")' package.json >/dev/null; }; then
-            echo "::error::Remove the repo's semantic-release config: the shared workflow owns it."; exit 1
-          fi
+        run: bash -ec "$REJECT_REPO_CONFIG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fogarhome/.github
@@ -110,7 +121,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$RELEASE_CONFIG" > "$RUNNER_TEMP/release.json"
-          "$TOOL_DIR/release-tool/node_modules/.bin/semantic-release" --dry-run --extends "$RUNNER_TEMP/release.json"
+          "$TOOL_DIR/release-tool/node_modules/.bin/semantic-release" --dry-run --extends "$RUNNER_TEMP/release.json" \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           echo "version=$(cat "$RUNNER_TEMP/next-version" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
 
   build:
@@ -154,7 +166,7 @@ jobs:
   release:
     needs: [version, build]
     # build is skipped when the repo has no build; it must not have failed.
-    if: always() && needs.version.outputs.version != '' && needs.version.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    if: ${{ !cancelled() && needs.version.outputs.version != '' && needs.version.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -190,6 +202,9 @@ jobs:
       - name: Verify the files against SHA256SUMS
         if: inputs.build != ''
         run: cd "$DIST" && sha256sum -c SHA256SUMS
+      # After everything that writes to the workspace (download-artifact may use dist-dir ".").
+      - name: Reject a repo-level semantic-release config (it would override this one)
+        run: bash -ec "$REJECT_REPO_CONFIG"
       - name: Release bot token
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -214,4 +229,5 @@ jobs:
             ]
             # prepare runs in array order: changelog before exec (version files) and git.
             | .plugins |= (.[0:2] + [.[3]] + [.[2]] + .[4:])' > "$RUNNER_TEMP/release.json"
-          "$TOOL_DIR/release-tool/node_modules/.bin/semantic-release" --extends "$RUNNER_TEMP/release.json"
+          "$TOOL_DIR/release-tool/node_modules/.bin/semantic-release" --extends "$RUNNER_TEMP/release.json" \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"

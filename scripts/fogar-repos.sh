@@ -2,7 +2,7 @@
 # Standard settings for the fogarhome repos. The Free plan has no org-wide rulesets, so they are applied repo by repo.
 #
 #   scripts/fogar-repos.sh check [repo...]   read-only: lists what drifts from the standard; exits 1 if anything does
-#   scripts/fogar-repos.sh apply [repo...]   applies the main ruleset, code security, the release environment and team access; idempotent
+#   scripts/fogar-repos.sh apply [repo...]   applies the main ruleset, code security, immutable releases, the release environment and team access; idempotent
 #
 # Needs `jq` and `gh` authenticated with admin rights on fogarhome. With no repos, it runs on every repo in org/repos.json.
 # Files that live in each repo (CODEOWNERS, dependabot.yml, release.yml, the `test` job) are only checked:
@@ -20,19 +20,24 @@ mode=${1:-}
 shift
 if (($#)); then repos=("$@"); else mapfile -t repos < <(jq -r '.repos | keys[]' "$CONF"); fi
 team=$(jq -r '.team' "$CONF")
+owners=$(gh api "orgs/$ORG/members?role=admin&per_page=100" --jq '[.[].login]')
 
 drift=0
 say() { printf '  %s\n' "$*"; }
 bad() { printf '  ✗ %s\n' "$*"; drift=1; }
 
-# Wanted ruleset for a repo: the template, plus the required `test` check once the repo has that job.
-desired_ruleset() {
+# Wanted ruleset for a repo: the template, without the release bot bypass where the bot does not push to main,
+# plus the required `test` check once the repo has that job.
+desired_ruleset() {  # $1 = ci, $2 = bot_push
+  local base
+  if [[ $2 == true ]]; then base=$(cat "$RULESET")
+  else base=$(jq '.bypass_actors |= map(select(.actor_type != "Integration"))' "$RULESET"); fi
   if [[ $1 == test ]]; then
     jq '.rules += [{type: "required_status_checks", parameters: {
           strict_required_status_checks_policy: true, do_not_enforce_on_create: false,
-          required_status_checks: [{context: "test"}]}}]' "$RULESET"
+          required_status_checks: [{context: "test"}]}}]' <<<"$base"
   else
-    cat "$RULESET"
+    printf '%s\n' "$base"
   fi
 }
 
@@ -69,6 +74,8 @@ for repo in "${repos[@]}"; do
   [[ -n $cfg ]] || { bad "not in org/repos.json"; continue; }
   ci=$(jq -r '.ci' <<<"$cfg"); release=$(jq -r '.release' <<<"$cfg")
   perm=$(jq -r '.team' <<<"$cfg"); team_only=$(jq -r '.team_only // false' <<<"$cfg")
+  # has(), not //: jq would take an explicit false as missing.
+  bot_push=$(jq -r 'if has("bot_push") then .bot_push else .release end' <<<"$cfg")
 
   # Team: exact permission on every listed repo. Only a 404 means "not created yet"; other errors are reported.
   if team_err=$(gh api "orgs/$ORG/teams/$team" --silent 2>&1); then
@@ -83,6 +90,16 @@ for repo in "${repos[@]}"; do
   elif [[ $team_err == *"HTTP 404"* ]]; then
     say "· team '$team' does not exist yet (created once, by hand)"
   else bad "could not read team '$team': $team_err"; fi
+
+  # Fork model: only owners write. Any other team, or a direct collaborator who is not an owner, with push,
+  # maintain or admin is drift. Report only: apply does not change it.
+  if rteams=$(gh api "repos/$ORG/$repo/teams?per_page=100" 2>/dev/null) &&
+     collabs=$(gh api "repos/$ORG/$repo/collaborators?affiliation=direct&per_page=100" 2>/dev/null); then
+    writers=$(jq -rn --argjson t "$rteams" --argjson c "$collabs" --argjson o "$owners" --arg team "$team" '
+      [($t[] | select(.slug != $team and .permissions.push) | "team \(.slug) (\(.permission))"),
+       ($c[] | select(.permissions.push and (.login | IN($o[]) | not)) | "user \(.login) (\(.role_name))")] | join(", ")')
+    [[ -z $writers ]] || bad "write access outside the fork model (change by hand): $writers"
+  else bad "could not list the teams and collaborators of the repo"; fi
   [[ $team_only == true ]] && continue
 
   # The release environment allows the branch "main" by name; the ruleset protects the default branch.
@@ -105,11 +122,11 @@ for repo in "${repos[@]}"; do
     else bad "security: could not enable"; fi
   fi
 
-  # Managed rulesets: "main" everywhere, "tags" (v* tags: only the release bot and owners) where the repo releases.
+  # Managed rulesets: "main" everywhere, "tags" (every tag: only the release bot and owners) where the repo releases.
   # Names are case-insensitive on GitHub, so an older "Main" ruleset is adopted and brought to the standard.
   managed=(main); [[ $release == true ]] && managed+=(tags)
   for name in "${managed[@]}"; do
-    if [[ $name == main ]]; then want_rs=$(desired_ruleset "$ci"); else want_rs=$(cat "$TAG_RULESET"); fi
+    if [[ $name == main ]]; then want_rs=$(desired_ruleset "$ci" "$bot_push"); else want_rs=$(cat "$TAG_RULESET"); fi
     rs_id=$(gh api "repos/$ORG/$repo/rulesets" --jq ".[] | select(.name | ascii_downcase == \"$name\") | .id" 2>/dev/null) || rs_id=""
     if [[ -z $rs_id ]]; then
       if [[ $mode == check ]]; then bad "$name ruleset: missing"
@@ -125,6 +142,14 @@ for repo in "${repos[@]}"; do
              --jq '[.[] | select(.name | ascii_downcase | IN("main", "tags") | not) | .name] | join(", ")' 2>/dev/null) \
     || others="(could not list rulesets)"
   [[ -z $others ]] || bad "other rulesets in the repo (review and remove by hand): $others"
+
+  # Immutable releases: once published, nobody (the bot included) changes a release's files or its tag.
+  # GitHub answers enabled:false, or 404, while they are off.
+  if [[ $release == true && $(gh api "repos/$ORG/$repo/immutable-releases" --jq .enabled 2>/dev/null) != true ]]; then
+    if [[ $mode == check ]]; then bad "immutable releases: off"
+    elif gh api -X PUT "repos/$ORG/$repo/immutable-releases" --silent; then say "immutable releases: on"
+    else bad "immutable releases: could not enable"; fi
+  fi
 
   # Release environment: the release bot key can only be used from main.
   if [[ $release == true ]]; then

@@ -1,5 +1,5 @@
 {
-  "_doc": "Repos managed by scripts/fogar-repos.sh. ci: 'test' = the aggregate 'test' job exists and is required; 'pending' = code repo still without that job (reported; the ruleset has no required check so PRs are not blocked forever); 'no' = not code. release: the repo publishes with semantic-release through the 'release' environment. team: permission of the collaborators team (pull = read; fork model: only org owners have write). team_only: only the team permission is managed (private repos: no rulesets on the Free plan).",
+  "_doc": "Repos managed by scripts/fogar-repos.sh. ci: 'test' = the aggregate 'test' job exists and is required; 'pending' = code repo still without that job (reported; the ruleset has no required check so PRs are not blocked forever); 'no' = not code. release: the repo publishes with semantic-release through the 'release' environment. team: permission of the collaborators team (pull = read; fork model: only org owners have write). team_only: only the team permission is managed (private repos: no rulesets on the Free plan). bot_push: whether the release bot pushes the release commit to main (default: the value of release); false removes its bypass from the main ruleset, never from the tags one.",
   "team": "colaboradores",
   "repos": {
     "fogar-gateway":        { "ci": "test",    "release": true,  "team": "pull" },
@@ -8,12 +8,12 @@
     "fogar-home-assistant": { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-tv":             { "ci": "test",    "release": true,  "team": "pull" },
     "fogar-landing":        { "ci": "test",    "release": true,  "team": "pull" },
-    "fogar-skills":         { "ci": "test",    "release": true,  "team": "pull" },
-    "days":                 { "ci": "pending", "release": true,  "team": "pull" },
+    "fogar-skills":         { "ci": "test",    "release": true,  "team": "pull", "bot_push": false },
+    "days":                 { "ci": "pending", "release": true,  "team": "pull", "bot_push": false },
     "fogar-transcriber":    { "ci": "test",    "release": true,  "team": "pull" },
     "jota-speaker":         { "ci": "test",    "release": true,  "team": "pull" },
     "jota-wake-trainer":    { "ci": "test",    "release": true,  "team": "pull" },
-    "jota-voice":           { "ci": "pending", "release": true,  "team": "pull" },
+    "jota-voice":           { "ci": "pending", "release": true,  "team": "pull", "bot_push": false },
     ".github":              { "ci": "no",      "release": false, "team": "pull" },
     "fogar-brand":          { "ci": "no",      "release": false, "team": "pull", "team_only": true }
   }
