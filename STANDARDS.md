@@ -1,6 +1,6 @@
 # Jota Project — Standards & Conventions
 
-This document defines the standards, workflows, and CI/CD setup for all repositories in the Jota-project organization.
+This document defines the standards, workflows, and CI/CD setup for all repositories in the `fogarhome` organization.
 
 ---
 
