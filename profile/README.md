@@ -2,7 +2,7 @@
 
 Fogar Home is a home assistant you talk to and see. Your devices (the TV, your Mac, Home Assistant, your phone) find the **Fogar Gateway** on your network, pair with it using a 6-digit code, and through it reach an agent that remembers what you tell it and acts on your home.
 
-**Website:** [jota-project.com](https://jota-project.com)
+**Website:** [fogarhome.com](https://fogarhome.com)
 
 Everything runs on your own hardware. What leaves your home depends on the providers you choose (see [Local first](#local-first)). The reasoning, memory, agents and tools live in [OpenClaw](https://github.com/openclaw/openclaw), an open-source AI orchestrator; this organization hosts the pieces around it.
 

@@ -77,4 +77,4 @@ Everything runs on machines you control: the gateway and its SQLite database, Op
 | jota-inference | Archived. Replaced by OpenClaw, with the language model it is configured to use. |
 | jota-db | Archived. Replaced by the gateway's own database. jota-speaker can still use it as an auth backend until its migration removes that mode. |
 
-Archived repos are read-only and kept for reference; new setups should not depend on them. Not renamed on purpose: the wake word `ok_jota`, the domain `jota-project.com`, dated historical documents and the archived repos' contents.
+Archived repos are read-only and kept for reference; new setups should not depend on them. Not renamed on purpose: the wake word `ok_jota`, dated historical documents and the archived repos' contents.
